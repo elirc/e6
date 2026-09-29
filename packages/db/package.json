@@ -1,0 +1,14 @@
+{
+  "name": "@workspace/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "prisma validate",
+    "build": "prisma validate"
+  },
+  "devDependencies": {
+    "dotenv": "^17.2.3",
+    "prisma": "^7.5.0"
+  }
+}

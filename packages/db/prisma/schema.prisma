@@ -1,0 +1,592 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum WorkspaceRole {
+  workspace_owner
+  workspace_maintainer
+  member
+  guest
+  service_account
+}
+
+enum ChannelKind {
+  public
+  private
+  dm
+  group_dm
+  activity
+}
+
+enum NotificationState {
+  unread
+  read
+  archived
+}
+
+enum IssuePriority {
+  low
+  medium
+  high
+  urgent
+}
+
+enum IssueStatusCategory {
+  backlog
+  todo
+  in_progress
+  done
+}
+
+enum ActionItemStatus {
+  todo
+  scheduled
+  in_progress
+  done
+}
+
+enum ContactKind {
+  internal
+  external
+}
+
+model User {
+  id         String             @id @default(cuid())
+  name       String
+  email      String             @unique
+  avatarUrl  String?
+  title      String?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+  createdBy  String
+  sessions   Session[]
+  memberships WorkspaceMember[]
+  invites    Invite[]           @relation("InviteCreator")
+}
+
+model Workspace {
+  id             String              @id @default(cuid())
+  name           String
+  slug           String              @unique
+  invitePolicy   String
+  branding       Json
+  enabledModules Json
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  createdBy      String
+  deletedAt      DateTime?
+  members        WorkspaceMember[]
+  invites        Invite[]
+  channels       Channel[]
+  notifications  Notification[]
+  projects       Project[]
+  issueTypes     IssueType[]
+  issueStatuses  IssueStatus[]
+  issueLabels    IssueLabel[]
+  issues         Issue[]
+  documents      Document[]
+  actionItems    ActionItem[]
+  companies      Company[]
+  contacts       Contact[]
+  activities     Activity[]
+  relations      ObjectRelation[]
+  attachments    Attachment[]
+  modules        Module[]
+  permissions    Permission[]
+  auditLogs      AuditLog[]
+
+  @@index([slug])
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole
+  autoJoined  Boolean       @default(false)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  createdBy   String
+  deletedAt   DateTime?
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([workspaceId])
+}
+
+model Invite {
+  id          String    @id @default(cuid())
+  workspaceId String
+  email       String
+  token       String    @unique
+  invitedBy   String
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  createdBy   String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  creator     User      @relation("InviteCreator", fields: [invitedBy], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+model Channel {
+  id           String          @id @default(cuid())
+  workspaceId  String
+  name         String
+  kind         ChannelKind
+  topic        String?
+  pinned       Boolean         @default(false)
+  unreadCount  Int             @default(0)
+  linkedObject Json?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  createdBy    String
+  deletedAt    DateTime?
+  workspace    Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  members      ChannelMember[]
+  messages     Message[]
+  threads      Thread[]
+
+  @@index([workspaceId])
+}
+
+model ChannelMember {
+  id          String   @id @default(cuid())
+  workspaceId String
+  channelId   String
+  memberId    String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String
+  channel     Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, memberId])
+  @@index([workspaceId])
+}
+
+model Message {
+  id              String            @id @default(cuid())
+  workspaceId     String
+  channelId       String
+  threadId        String?
+  body            String
+  mentions        Json
+  readByMemberIds Json
+  clientMessageId String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  createdBy       String
+  deletedAt       DateTime?
+  channel         Channel           @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  thread          Thread?           @relation(fields: [threadId], references: [id], onDelete: SetNull)
+  reactions       MessageReaction[]
+
+  @@index([workspaceId, channelId])
+  @@index([threadId])
+}
+
+model MessageReaction {
+  id          String   @id @default(cuid())
+  workspaceId String
+  messageId   String
+  emoji       String
+  memberId    String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String
+  message     Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, memberId, emoji])
+  @@index([workspaceId])
+}
+
+model Thread {
+  id                  String   @id @default(cuid())
+  workspaceId         String
+  channelId           String
+  rootMessageId       String
+  replyCount          Int      @default(0)
+  subscriberMemberIds Json
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  createdBy           String
+  channel             Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  messages            Message[]
+
+  @@index([workspaceId, channelId])
+}
+
+model Notification {
+  id         String            @id @default(cuid())
+  workspaceId String
+  memberId   String
+  category   String
+  state      NotificationState
+  title      String
+  snippet    String
+  object     Json
+  threadId   String?
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  createdBy  String
+  archivedAt DateTime?
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, memberId, state])
+}
+
+model NotificationPreference {
+  id          String   @id @default(cuid())
+  workspaceId String
+  memberId    String
+  object      Json?
+  threadId    String?
+  subscribed  Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String
+
+  @@index([workspaceId, memberId])
+}
+
+model Project {
+  id                 String      @id @default(cuid())
+  workspaceId        String
+  name               String
+  key                String
+  description        String
+  autoJoinNewMembers Boolean     @default(false)
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+  createdBy          String
+  deletedAt          DateTime?
+  workspace          Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issues             Issue[]
+  issueTypes         IssueType[]
+
+  @@unique([workspaceId, key])
+  @@index([workspaceId])
+}
+
+model IssueType {
+  id          String        @id @default(cuid())
+  workspaceId String
+  projectId   String
+  name        String
+  icon        String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  createdBy   String
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project     Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  statuses    IssueStatus[]
+  issues      Issue[]
+
+  @@index([workspaceId, projectId])
+}
+
+model IssueStatus {
+  id          String              @id @default(cuid())
+  workspaceId String
+  issueTypeId String
+  name        String
+  category    IssueStatusCategory
+  color       String
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  createdBy   String
+  workspace   Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issueType   IssueType           @relation(fields: [issueTypeId], references: [id], onDelete: Cascade)
+  issues      Issue[]
+
+  @@index([workspaceId, issueTypeId])
+}
+
+model IssueLabel {
+  id          String                 @id @default(cuid())
+  workspaceId String
+  name        String
+  color       String
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  createdBy   String
+  workspace   Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issueLinks  IssueLabelAssignment[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId])
+}
+
+model Issue {
+  id               String                 @id @default(cuid())
+  workspaceId      String
+  projectId        String
+  issueTypeId      String
+  statusId         String
+  identifier       String
+  title            String
+  summary          String
+  priority         IssuePriority
+  assigneeMemberId String?
+  reporterMemberId String
+  dueDate          DateTime?
+  estimatePoints   Int?
+  relationIds      Json
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  createdBy        String
+  deletedAt        DateTime?
+  workspace        Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project          Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issueType        IssueType              @relation(fields: [issueTypeId], references: [id], onDelete: Restrict)
+  status           IssueStatus            @relation(fields: [statusId], references: [id], onDelete: Restrict)
+  comments         IssueComment[]
+  labels           IssueLabelAssignment[]
+
+  @@unique([workspaceId, identifier])
+  @@index([workspaceId, projectId, statusId])
+}
+
+model IssueLabelAssignment {
+  id        String     @id @default(cuid())
+  issueId   String
+  labelId   String
+  createdAt DateTime   @default(now())
+  issue     Issue      @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  label     IssueLabel @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@unique([issueId, labelId])
+}
+
+model IssueComment {
+  id          String   @id @default(cuid())
+  workspaceId String
+  issueId     String
+  body        String
+  mentions    Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String
+  deletedAt   DateTime?
+  issue       Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, issueId])
+}
+
+model Document {
+  id                   String             @id @default(cuid())
+  workspaceId          String
+  title                String
+  summary              String
+  folder               String?
+  revisionCount        Int                @default(0)
+  inlineCommentCount   Int                @default(0)
+  collaboratorMemberIds Json
+  presenceMemberIds    Json
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  createdBy            String
+  deletedAt            DateTime?
+  workspace            Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  revisions            DocumentRevision[]
+  comments             DocumentComment[]
+
+  @@index([workspaceId])
+}
+
+model DocumentRevision {
+  id          String   @id @default(cuid())
+  workspaceId String
+  documentId  String
+  version     Int
+  content     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, version])
+  @@index([workspaceId, documentId])
+}
+
+model DocumentComment {
+  id          String   @id @default(cuid())
+  workspaceId String
+  documentId  String
+  body        String
+  anchorText  String?
+  resolvedAt  DateTime?
+  mentions    Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String
+  deletedAt   DateTime?
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, documentId])
+}
+
+model ActionItem {
+  id            String           @id @default(cuid())
+  workspaceId   String
+  ownerMemberId String
+  title         String
+  status        ActionItemStatus
+  scheduledFor  DateTime?
+  reminderAt    DateTime?
+  source        Json?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  createdBy     String
+  deletedAt     DateTime?
+  workspace     Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, ownerMemberId, status])
+}
+
+model Company {
+  id          String    @id @default(cuid())
+  workspaceId String
+  name        String
+  website     String?
+  domain      String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  createdBy   String
+  deletedAt   DateTime?
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contacts    Contact[]
+
+  @@index([workspaceId])
+}
+
+model Contact {
+  id          String      @id @default(cuid())
+  workspaceId String
+  companyId   String?
+  name        String
+  email       String?
+  roleTitle   String?
+  notes       String?
+  kind        ContactKind
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  createdBy   String
+  deletedAt   DateTime?
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  company     Company?    @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, companyId])
+}
+
+model ObjectRelation {
+  id          String    @id @default(cuid())
+  workspaceId String
+  fromObject  Json
+  toObject    Json
+  type        String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  createdBy   String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, type])
+}
+
+model Activity {
+  id            String    @id @default(cuid())
+  workspaceId   String
+  actorMemberId String
+  object        Json
+  type          String
+  summary       String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  createdBy     String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, actorMemberId, type])
+}
+
+model Attachment {
+  id          String    @id @default(cuid())
+  workspaceId String
+  object      Json
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  createdBy   String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+model Module {
+  id          String    @id @default(cuid())
+  workspaceId String
+  key         String
+  label       String
+  description String
+  navHref     String
+  permissions Json
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  createdBy   String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, key])
+  @@index([workspaceId])
+}
+
+model Permission {
+  id          String    @id @default(cuid())
+  workspaceId String
+  scope       String
+  action      String
+  role        WorkspaceRole
+  constraints Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  createdBy   String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, scope, action, role])
+  @@index([workspaceId, scope])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model AuditLog {
+  id            String    @id @default(cuid())
+  workspaceId   String
+  actorMemberId String
+  action        String
+  metadata      Json
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  createdBy     String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, action])
+}

@@ -1,0 +1,26 @@
+{
+  "name": "e6-workspace-platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev --workspace @workspace/api\" \"npm run dev --workspace @workspace/web\" \"npm run dev --workspace @workspace/worker\"",
+    "dev:web": "npm run dev --workspace @workspace/web",
+    "dev:api": "npm run dev --workspace @workspace/api",
+    "dev:worker": "npm run dev --workspace @workspace/worker",
+    "build": "npm run build --workspace @workspace/domain && npm run build --workspace @workspace/api && npm run build --workspace @workspace/web && npm run build --workspace @workspace/worker",
+    "test": "tsx --test apps/api/tests/security.test.ts apps/api/tests/boundaries.test.ts",
+    "pretest": "npm run build --workspace @workspace/domain",
+    "typecheck": "npm run typecheck --workspace @workspace/domain && npm run typecheck --workspace @workspace/api && npm run typecheck --workspace @workspace/web && npm run typecheck --workspace @workspace/worker"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
