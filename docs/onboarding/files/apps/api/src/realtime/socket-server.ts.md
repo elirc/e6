@@ -2,113 +2,30 @@
 
 ## What This File Is For
 
-This file wires up the realtime server. It is a websocket/event adapter.
-
-Plain-language responsibility:
-
-- create Socket.IO event handlers
-- join sockets to workspace-scoped rooms
-- translate socket events into store mutations or broadcasts
-- keep a small in-memory presence map for documents
-
-## Why This File Matters
-
-Realtime code is a different execution model from normal HTTP requests, and juniors often find that shift confusing. This file is important because it teaches where that boundary lives in this repo.
-
-Broader concepts it teaches:
-
-- room-based scoping
-- callback acknowledgements
-- using shared domain logic from multiple entry points
+The Socket.IO adapter. It joins sockets to workspace rooms, creates chat messages through the store, and broadcasts document presence. Presence state itself lives in `presence-registry.ts`; the entry type is in `presence-types.ts`.
 
 ## Key Exports / Main Units
 
-- `attachSocketServer(app)`
-  Attaches Socket.IO to the Fastify server and registers event handlers.
-- `PresenceEntry`
-  Local event payload shape for document presence.
-- `presenceByDocument`
-  In-memory map tracking presence per workspace/document pair.
+- `attachSocketServer(app)` (lines 9-22) — creates a Socket.IO `Server` on Fastify's HTTP server with `cors: { origin: true }`, creates one `PresenceRegistry`, registers handlers on every connection, and closes Socket.IO from Fastify's `onClose` hook so `app.close()` (and tests) terminate.
+- `registerSocketHandlers(io, socket, store, presence)` (`:24-67`) — the handler registration, exported so tests can drive it with a fake socket and fake room emitter (`apps/api/tests/boundaries.test.ts:56-94`).
+- `respond(callback, payload)` (`:5-7`) — calls the acknowledgment only if it is a function, so a client that sends no callback (or a non-function) cannot crash the handler.
 
 ## How It Works
 
-The function creates a Socket.IO server on top of the Fastify HTTP server, then handles three main flows:
-
-- `workspace:join`
-  Calls `store.getWorkspaceBootstrap(...)` as a lightweight membership/access check, then joins a room named `workspace:<id>`.
-- `chat:send`
-  Delegates message creation to the store, then broadcasts the resulting message to the workspace room.
-- `doc:presence`
-  Updates an in-memory presence map and broadcasts current presence entries to the workspace room.
-
-The important idea is that the socket layer does not invent separate chat logic. It delegates to `store.createMessage(...)`.
-
-## How It Connects To Other Files
-
-Inbound relationships:
-
-- `apps/api/src/app.ts` calls `attachSocketServer(...)`.
-
-Outbound relationships:
-
-- Depends on `apps/api/src/data/store.ts` for actual message creation and workspace checks.
-
-Important contracts:
-
-- Workspace room names must stay consistent.
-- Socket payloads must match what the rest of the client/server flow expects.
-
-## Important Design Choices
-
-- Workspace-scoped rooms
-  Good default for multi-tenant fanout.
-- Callback-based acknowledgements
-  Helpful for clients that need success/failure feedback.
-- Reuse store logic
-  Avoids duplicating chat behavior between HTTP and websocket paths.
-- Local in-memory presence map
-  Simple for a demo, but not sufficient for multi-instance deployment.
+- `workspace:join` (`:25-35`): inside `try`, requires a non-empty string `workspaceId`, calls `store.getWorkspaceBootstrap(workspaceId)` as the membership check (throws 403-style `StoreError` for a non-member), awaits `socket.join("workspace:<id>")`, acknowledges `{ ok: true }`. Any error acknowledges `{ ok: false, message }`.
+- `chat:send` (`:37-47`): validates `workspaceId`, `channelId` and a non-blank `body`, calls `store.createMessage` (which checks membership and that the channel is in the workspace), broadcasts `chat:message` to the room, acknowledges with the message.
+- `doc:presence` (`:49-60`): validates IDs, derives `memberId` from `store.getCurrentMemberId` (a `memberId` in the payload is ignored), checks the document exists in the workspace, validates an optional finite `{ x, y }` cursor, then broadcasts `presence.upsert(socket.id, entry)`. Any failure emits `doc:error` to that socket only.
+- `disconnect` (`:62-66`): `presence.removeSocket(socket.id)` returns every document list this socket was on, and each is broadcast — including an empty list when the last viewer leaves.
 
 ## Things A Junior Dev Should Notice
 
-- The current membership check is indirect. It relies on `getWorkspaceBootstrap(...)` succeeding.
-- That may be acceptable in a demo, but it is thinner than a real auth boundary.
-- Presence cleanup is a likely weak spot.
-- On disconnect, the code deletes empty maps but does not clearly remove the disconnected member's presence entry.
-- Broadcast scope matters a lot here. A room mistake can become a data leak.
+- The handler reuses store logic rather than duplicating it, so socket and HTTP paths share the same guards (and the same gaps).
+- A duplicate `clientMessageId` returns the earlier message, but `chat:send` still broadcasts it again.
+- `PresenceRegistry.upsert` never removes a socket from a document it announced earlier, so a tab that moves from document A to B stays listed on A until it disconnects.
+- Membership is checked at join time only. Nothing removes a socket from a room if the member is later removed.
+- HTTP CORS uses `config.origin` (`apps/api/src/app.ts:18-21`); Socket.IO accepts any origin.
+- Presence is per process; there is no Socket.IO adapter for multiple instances.
 
-## Code Review Lens
+## Exercise
 
-- Does every emitted event stay inside the correct workspace scope?
-- Is socket-originated behavior using the same business rules as HTTP behavior?
-- Are retries or reconnects handled safely?
-- Is presence state cleaned up correctly?
-- Are callback errors useful and safe?
-
-## Common Change Scenarios
-
-- Adding a new socket event
-  Also inspect whether the behavior already exists in store logic and whether room scoping is correct.
-- Strengthening auth for room joins
-  Also inspect route-level auth patterns and caller identity flow.
-- Improving presence handling
-  Also inspect worker or cache design if presence should survive across processes.
-
-## Suggested Exercises
-
-- Trace one `chat:send` event from socket handler to final broadcast.
-- Identify exactly how a workspace room name is constructed.
-- Find one reason the current disconnect handling could leave stale presence behind.
-- Propose how you would test that one workspace never receives another workspace's broadcast.
-
-## Observed Facts vs Inference
-
-Observed from code:
-
-- This file handles workspace join, chat send, document presence, and disconnect cleanup.
-- It delegates message creation to the store.
-
-Inference / likely intent:
-
-- The author wants websocket behavior to remain thin and reuse domain logic where possible.
-- Presence handling is likely a placeholder for a more robust future design.
+With `PresenceRegistry` alone (no install needed), upsert one socket on two documents and call `removeSocket`. Predict how many change entries come back before you run it, then decide how `upsert` should behave instead.

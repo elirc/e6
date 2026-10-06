@@ -6,9 +6,9 @@ A valid issue fixture should use the seeded project, its feature type, a status 
 
 Fastify route tests should use `app.inject` and close the app in `t.after`. Socket tests should use a fake io/socket with handler maps. Join a valid workspace and then try an unknown workspace; no protected room should be joined. Send null to each handler to prove destructuring occurs inside a try. For presence, submit a forged memberId, assert emitted data contains the derived member, disconnect, and assert only that socket’s entry is removed. These mocks prove branch behavior, not a real network or persistence transaction.
 
-## The command that runs the eight tests
+## The command that runs the nine tests
 
-There is no test runner config to find: the root `package.json` names the two files directly, and `pretest` builds the domain package first so the API tests import compiled types rather than source.
+There is no test runner config to find: the root `package.json` names the two files directly, and `pretest` builds the domain package first so `@workspace/domain` resolves. (The store only imports *types* from it, so the five store-level tests also run with no install at all — see the command in the [README](README.md#before-you-start).)
 
 ```json
   "scripts": {
@@ -19,7 +19,7 @@ There is no test runner config to find: the root `package.json` names the two fi
 
 ## What actually ran
 
-The delivered suite contains eight Node tests across `security.test.ts` and `boundaries.test.ts`. Four cover settings denial, invalid create relations, recipient-scoped updates, and registry cleanup. Three further tests execute isolated-store positive CRUD and inbox filtering, rejected updates with unchanged records, and the real registered socket handlers with a fake transport. The eighth test uses real Fastify `app.inject` calls to verify a valid bootstrap (200), denied workspace (403), and missing issue (404). Repeated client message IDs and additional planner assertions remain extension exercises unless present in those files.
+The suite contains nine Node tests. `security.test.ts` has five: settings denial (`:7`), invalid create relations (`:15`), recipient-scoped notification update (`:33`), registry cleanup (`:42`), and workspace-scoped inbox counts (`:50`, added in the 2026-09-17 review pass). `boundaries.test.ts` has four: isolated-store positive CRUD and inbox filtering (`:17`), rejected updates with unchanged records (`:41`), the real registered socket handlers with a fake transport (`:66`), and real Fastify `app.inject` calls for a valid bootstrap (200), denied workspace (403), and missing issue (404) (`:96`). Repeated client message IDs, the unguarded read methods and planner updates have no tests.
 
 The fake transport implements only `on`, `join`, `emit`, a trigger helper, and a room emitter. A trigger awaits the registered callback, which matters after `workspace:join` was changed to await its room join. Sending null with a nonfunction acknowledgment argument must finish without a second exception in the catch branch. Sending malformed cursor coordinates must emit `doc:error` and leave the broadcast count unchanged.
 
@@ -27,7 +27,7 @@ When a negative assertion passes, inspect the positive fixture. The socket test 
 
 ## What a real boundary test looks like
 
-The fourth test is worth copying as a pattern. It runs three requests through
+The last test in `boundaries.test.ts` is worth copying as a pattern. It runs three requests through
 the *actual* Fastify app - routes, hooks and error mapping included - without
 binding a port, and closes the app in a `finally`:
 
@@ -71,22 +71,32 @@ Fastify reads `error.statusCode` off a thrown error, so a domain rule -
 mapping table in between. That is why a store-level test and an HTTP-level test
 agree here.
 
+The flip side: anything thrown *without* a `statusCode` becomes a 500. That
+includes a `ZodError` from a route's `.parse(request.body)` — there is no
+error handler translating it — so a malformed body currently returns 500, not
+400. It also includes the plain `Error`s in `addReaction` (`store.ts:262`),
+`updateActionItem` (`:494`) and `getWorkspace` (`:83`).
+
 ## Failure lab: make it red on purpose
 
 Break one thing, run `npm test`, write down the first failing assertion, then
-restore it from `snapshots/` (snapshot files are named after their path,
-e.g. `apps__api__src__data__store.ts.txt`).
+restore the file with `git checkout -- <path>`. Do **not** restore from
+`snapshots/`: those files are the *pre-fix* originals, so copying one back
+undoes the whole repair.
 
 1. **Remove a membership guard.** Delete `this.requireMember(workspaceId)` from
-   `getWorkspace`. Expect the owner/maintainer settings test to keep passing and
-   the *bootstrap* path to change behavior. Note carefully which test catches it
-   and which does not - that gap is why a guard matrix (chapter 01) is worth
-   keeping.
+   `getWorkspace` (`store.ts:80`). Predict which test fails before you run it.
+   Answer: none. Both production callers guard first —
+   `updateWorkspaceSettings` calls `requireMember` (`:137`) and
+   `getWorkspaceBootstrap` calls `getCurrentMemberId` (`:144`) — so the deleted
+   line was defense in depth that no test exercises. That gap is why a guard
+   matrix (chapter 01) is worth keeping.
 2. **Loosen the status check.** In `updateIssue`, drop the
-   `issueTypeId` comparison so any status in the workspace is accepted. Expect
-   `"tracker creation rejects every invalid relation before mutation"`'s sibling
-   assertion `/Status not found/` to fail - and note that the `assert.deepEqual`
-   on `seed.actionItems` is what proves nothing was mutated before the throw.
+   `status.issueTypeId === issue.issueTypeId` comparison (`store.ts:379`) so any
+   status in the workspace is accepted. Expect
+   `"issue update rejects nonmembers and mismatched issue-type status before mutation"`
+   (`boundaries.test.ts:41`) to fail on its `/Status not found/` assertion. Its
+   later `assert.deepEqual` calls are what prove nothing was mutated before a throw.
 3. **Re-break the inbox summary.** Restore the member-only
    `deriveInboxSummary`. Expect
    `"inbox summary counts are scoped to this workspace, not just this member"`

@@ -1,16 +1,16 @@
 # 02 — membership is a data boundary
 
-A workspace identifier is not an authorization credential. Every read or write must establish that the fixed current user has a member row for that workspace. A relation identifier adds a second check: a project must belong to the workspace; an issue type must belong to both workspace and project; a status must belong to the type; labels and assignees must belong to the workspace. Checking only that an ID exists permits cross-workspace references.
+A workspace identifier is not an authorization credential. Every read or write should establish that the current user has a member row for that workspace — in this store through `requireMember` (`apps/api/src/data/store.ts:54-61`) or `getCurrentMemberId` (`:88-96`). Six read methods and `updateActionItem` still do not; see the guard matrix in [01](01-CODEBASE-MAP.md#per-endpoint-guard-matrix). A relation identifier adds a second check: a project must belong to the workspace; an issue type must belong to both workspace and project; a status must belong to the type; labels and assignees must belong to the workspace. Checking only that an ID exists permits cross-workspace references.
 
 ## Roles and projections
 
-Settings have a role policy. The policy in this project permits workspace owners and maintainers and rejects ordinary members. This is a concrete policy for the demo store, not a claim that every endpoint has a complete role matrix. Inbox bootstrap is a projection: notifications and preferences are filtered by the current member, while the summary uses the same member id. Updating a notification must include that recipient predicate, otherwise one member could mark another member’s row.
+Settings have a role policy (`store.ts:137`). The policy in this project permits workspace owners and maintainers and rejects ordinary members and guests. Project creation uses the same list (`:314`); no other method checks a role. This is a concrete policy for the demo store, not a claim that every endpoint has a complete role matrix. Inbox bootstrap is a projection: notifications and preferences are filtered by the current member, while the summary uses the same member id. Updating a notification must include that recipient predicate, otherwise one member could mark another member’s row.
 
-Mutation order matters. Validate all references before pushing an issue or creating its planner side effect. For updateIssue, validate candidate status and assignee before `Object.assign`; preserving omitted fields means passing `{title:'new'}` does not erase status. Socket presence has an owner key independent of caller-provided memberId, so a client cannot impersonate another member or delete another socket’s cursor.
+Mutation order matters. Validate all references before pushing an issue or creating its planner side effect (`createIssue`, `store.ts:335-343` validate; `:363-364` mutate). For updateIssue, validate candidate status and assignee before `Object.assign` (`:378-380`); preserving omitted fields means passing `{title:'new'}` does not erase status. Socket presence has an owner key independent of caller-provided memberId, so a client cannot impersonate another member or delete another socket’s cursor.
 
 ## Omission, rejection, and identity
 
-Omission means a caller did not ask to change a field. It is different from sending an empty string or null. The current tracker update schema accepts optional strings; explicit null clearing is a future contract change, not a feature of this repair. A title-only request therefore preserves the status. A supplied status is checked against the issue's existing `issueTypeId`, not merely the workspace: two types in the same workspace can have different workflows.
+Omission means a caller did not ask to change a field. It is different from sending an empty string or null. The current tracker update schema accepts optional strings (`apps/api/src/routes/tracker.ts:46-51`); explicit null clearing is a future contract change, not a feature of this repair. One consequence: there is no way to *unassign* an issue through the API. A title-only request therefore preserves the status. A supplied status is checked against the issue's existing `issueTypeId`, not merely the workspace: two types in the same workspace can have different workflows.
 
 Validation ordering provides a narrow atomicity property. A bad relation cannot cause this synchronous method to modify the title and then fail. It does not establish a database transaction, rollback after arbitrary failures, or durable writes. The planner helper runs after issue mutation, and the store retains mutable object references. A persistence implementation would need to define how both records commit together.
 
@@ -18,8 +18,8 @@ A socket identity and member identity also serve different purposes. The demo st
 
 ## A projection change is an API contract change
 
-Scoping `getWorkspaceBootstrap().inbox.notifications` to the current member is
-not only a security fix - it changes what the web app receives. That deserves a
+Scoping `getWorkspaceBootstrap().inbox.notifications` to the current member
+(`store.ts:154`) is not only a security fix - it changes what the web app receives. That deserves a
 check, not an assumption, so here is the actual consumer:
 
 - `apps/web/src/app/workspace/[workspaceId]/inbox/page.tsx:20` renders
@@ -31,7 +31,7 @@ check, not an assumption, so here is the actual consumer:
   `inbox.summary.unread` as the sidebar badge.
 
 So the summary and the list are rendered side by side, and they must be
-computed with the *same* scope. They were not. `deriveInboxSummary` filtered by
+computed with the *same* scope. They were not. In the original (`snapshots/apps__api__src__data__store.ts.txt:22-26`, `:125`) `deriveInboxSummary` filtered by
 `memberId` only, while the list filtered by `workspaceId` **and** `memberId`:
 
 ~~~ts
@@ -47,7 +47,7 @@ notifications: this.state.notifications.filter((item) => item.workspaceId === wo
 The seed has exactly one workspace, so nothing looked wrong. Add a second
 workspace and the sidebar badge starts counting notifications from a workspace
 the user is not currently looking at, while the list below it stays empty. The
-repair makes both use one filtered array:
+repair (`store.ts:26-39`) makes both use one filtered array:
 
 ~~~ts
 const deriveInboxSummary = (

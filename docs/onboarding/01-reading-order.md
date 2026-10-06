@@ -57,6 +57,8 @@ Read:
 
 - `apps/api/src/data/store.ts`
 - `apps/api/src/data/seed.ts`
+- `apps/api/src/data/store-error.ts`
+- `apps/api/tests/security.test.ts`
 
 Why this stage comes before route files:
 
@@ -83,6 +85,8 @@ Read:
 - `apps/api/src/routes/tracker.ts`
 - `apps/api/src/routes/chat.ts`
 - `apps/api/src/realtime/socket-server.ts`
+- `apps/api/src/realtime/presence-registry.ts`
+- `apps/api/tests/boundaries.test.ts`
 
 Why this stage comes now:
 
@@ -188,13 +192,6 @@ Trace through:
 
 Goal:
 
-- Compare how the code currently proves a user belongs to a workspace.
-- Ask yourself whether that proof would be strong enough in a production system.
-
-## How To Read Productively
-
-- Read for boundaries first, not details first.
-- Ask "where is the source of truth for this behavior?"
-- When you see a type, ask where it is validated at runtime.
-- When you see a route, ask whether it owns logic or delegates logic.
-- When you see a derived field like unread counts or linked action items, ask what keeps it consistent.
+- Compare how the code currently proves a user belongs to a workspace: `requireMember` (`store.ts:54-61`), `getCurrentMemberId` (`:88-96`), and the socket join's use of `getWorkspaceBootstrap` (`socket-server.ts:29`).
+- Find the store methods that call neither. (There are seven; `astraupskill/01-CODEBASE-MAP.md` lists them.)
+- Note where the "current user" comes from (`seed.ts:745`) and whether that proof would be strong enough in a production system.

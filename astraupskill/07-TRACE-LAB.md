@@ -1,10 +1,10 @@
 # 07 — trace HTTP and socket to state
 
-Trace `PATCH /api/workspaces/ws_northstar/...` through Fastify route registration. The handler parses a Zod body, obtains the workspace id, and calls the store. `requireMember` or `getCurrentMemberId` checks the current user’s member row. A tracker create then resolves project, type, status, assignee, and labels. On success the issue is pushed and a planner item may be created. On failure no array mutation occurs. Because the state is in memory, the operation is immediate and lost on process restart.
+Trace `PATCH /api/workspaces/ws_northstar/tracker/issues/issue_doc_presence` (`apps/api/src/routes/tracker.ts:44-53`) through Fastify route registration. The handler parses a Zod body, obtains the workspace id, and calls the store. `requireMember` or `getCurrentMemberId` checks the current user’s member row. A tracker create (`store.ts:330-366`) instead resolves project, type, status, assignee, and labels. On success the issue is pushed and a planner item may be created. On failure no array mutation occurs. Because the state is in memory, the operation is immediate and lost on process restart.
 
 Trace `workspace:join`: Socket.IO invokes the callback with a payload. The handler enters try before reading fields, validates workspaceId, calls `getWorkspaceBootstrap`, then joins `workspace:<id>`. An exception calls the callback with `{ok:false}`. Trace `doc:presence`: it validates object fields, gets the current member, checks the document, stores by socket id, and broadcasts the map values. The caller’s memberId is never authoritative. Disconnect removes that socket’s keys only.
 
-A production trace would add a durable transaction and real session verifier. This trace intentionally stops at the MemoryStore and mock socket boundary; it does not claim authentication, database isolation, or Redis behavior.
+Not every route reaches a guard: `GET .../docs/documents` goes straight to `listDocuments`, which never checks membership (see [06](06-SOLUTIONS-AND-REVIEW.md#1-six-reads-and-one-update-skip-the-membership-guard-high)). A production trace would add a durable transaction and real session verifier. This trace intentionally stops at the MemoryStore and mock socket boundary; it does not claim authentication, database isolation, or Redis behavior.
 
 ## The last-disconnect path, in two files
 
@@ -45,10 +45,10 @@ Now consider a rejected asynchronous join. `socket.join` can return a promise wh
 | # | Boundary | File | Expression |
 |---|---|---|---|
 | 1 | Web page | `apps/web/src/app/workspace/[workspaceId]/inbox/page.tsx:20` | `bootstrap.inbox.notifications.map((notification) => ...)` |
-| 2 | HTTP route | `apps/api/src/routes/workspaces.ts` | `GET /api/workspaces/:workspaceId/bootstrap` |
+| 2 | HTTP route | `apps/api/src/routes/workspaces.ts:24-27` | `GET /api/workspaces/:workspaceId/bootstrap` |
 | 3 | Identity | `apps/api/src/data/store.ts:88` | `getCurrentMemberId(workspaceId)` - throws `StoreError(..., 403)` for a non-member |
-| 4 | Projection | `getWorkspaceBootstrap` | `this.state.notifications.filter((item) => item.workspaceId === workspaceId && item.memberId === currentMemberId)` |
-| 5 | Derived counts | `deriveInboxSummary` | the same filter, reused - see chapter 02 |
+| 4 | Projection | `apps/api/src/data/store.ts:154` | `this.state.notifications.filter((item) => item.workspaceId === workspaceId && item.memberId === currentMemberId)` |
+| 5 | Derived counts | `apps/api/src/data/store.ts:26-39` | the same filter, reused - see chapter 02 |
 | 6 | Error mapping | Fastify | reads `error.statusCode` off the thrown `StoreError` |
 
 Boundary 3 is where identity stops being a string the client sent and becomes

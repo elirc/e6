@@ -66,8 +66,9 @@ Important contracts:
 
 ## Things A Junior Dev Should Notice
 
-- There is no global auth plugin or permission enforcement layer here yet.
-- There is also no global error formatter or request ID setup.
+- There is no auth plugin. "The caller" is whatever `currentUserId` the store's seed names (`apps/api/src/data/seed.ts:745`).
+- There is no `setErrorHandler`. Fastify's default handler uses a thrown error's `statusCode` (which `StoreError` sets) and otherwise returns 500 — including for `ZodError` validation failures.
+- `attachSocketServer` registers an `onClose` hook that closes Socket.IO, which is why `apps/api/tests/boundaries.test.ts` can `buildApp()`, `inject` and `close()` without hanging.
 - Registration order can matter in some frameworks, so changes here should be deliberate.
 - This file is intentionally boring. That is usually a good sign for a composition root.
 
@@ -93,14 +94,3 @@ Important contracts:
 - Identify one thing that belongs here and one thing that definitely does not.
 - Propose where request ID middleware would be added.
 - Explain why attaching Socket.IO here is cleaner than doing it in every route.
-
-## Observed Facts vs Inference
-
-Observed from code:
-
-- This file creates the Fastify app, registers CORS, registers route modules, and attaches the socket server.
-- Business logic is not implemented here.
-
-Inference / likely intent:
-
-- The author wants feature modules to stay isolated and the composition root to remain easy to scan.

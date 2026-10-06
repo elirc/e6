@@ -1,6 +1,6 @@
 # Review Checklists
 
-These checklists are tailored to the patterns in this repo, but they are also useful in similar modern TypeScript full-stack applications.
+These checklists are tailored to the patterns in this repo. Where a known instance exists, it is cited with file:line; the full write-up is in `astraupskill/06-SOLUTIONS-AND-REVIEW.md`.
 
 ## Business Logic / Services
 
@@ -24,8 +24,8 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- `ensureActionItemForIssue(...)` style logic creating duplicates when assignment events repeat.
-- Unread or archived counts drifting because only one path updates them.
+- `ensureActionItemForIssue(...)` style logic creating duplicates when assignment events repeat. (The current version matches on owner + source issue, `apps/api/src/data/store.ts:393-402`.)
+- A count and the list it summarises computed with different filters. The inbox summary had exactly this bug until it was rewritten to share one filter (`store.ts:26-39`).
 
 ## API Routes / Controllers
 
@@ -49,8 +49,9 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- Validating `statusId` as "a string" without checking that it belongs to the same workspace or issue type.
-- Returning a success stub for invites that never touches persistent state.
+- Validating `statusId` as "a string" without checking that it belongs to the same workspace or issue type. (The store now checks this: `store.ts:340`, `:379`.)
+- Returning a success stub that never touches state: invites (`apps/api/src/routes/workspaces.ts:35-50`), unsubscribe (`routes/inbox.ts:21-27`), and all of `routes/auth.ts`.
+- `schema.parse(request.body)` throwing a `ZodError` that Fastify reports as 500, because no error handler maps it to 400.
 
 ## Database Schema And Persistence Logic
 
@@ -124,8 +125,8 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- `clientMessageId` dedupe working for one path but not another.
-- Presence maps keeping stale members because disconnect cleanup is incomplete.
+- `clientMessageId` dedupe returning a cached result before the caller is authorized (`store.ts:216-229`).
+- Presence keeping a socket listed on a document it has left; `PresenceRegistry.upsert` only adds keys (`apps/api/src/realtime/presence-registry.ts:7-16`).
 
 ## Auth / Permissions / Security-Sensitive Paths
 
@@ -149,8 +150,9 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- Using `getWorkspaceBootstrap(...)` as a membership check in demo code and forgetting to strengthen it later.
-- Treating guest users as normal members because role distinctions exist in types but not in enforcement.
+- Using `getWorkspaceBootstrap(...)` as a membership check (`socket-server.ts:29`) — it works, but builds the whole projection to answer a yes/no question.
+- Treating guest users as normal members because role distinctions exist in types but not in enforcement. Only `store.ts:137` and `:314` pass a role list.
+- A new store method that forgets the guard its neighbours have. Seven methods currently lack one (see the guard matrix in `astraupskill/01-CODEBASE-MAP.md`).
 
 ## Realtime Or Event-Driven Code
 
@@ -174,8 +176,8 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- A disconnect handler that only deletes empty maps, not the disconnected member's entry.
-- Presence fanout including stale cursors from prior sessions.
+- A disconnect handler that only deletes empty maps, not the disconnected socket's entry. (The original did this; `PresenceRegistry.removeSocket` now removes per socket and reports empty lists.)
+- Keying presence by member instead of socket, which makes closing one tab erase the member's other tab.
 
 ## Error Handling And Observability
 
@@ -235,11 +237,12 @@ What to look for:
 - Coverage on multi-step flows rather than only trivial pure helpers.
 - Tests for failure cases, not just happy paths.
 
-Common failure modes:
+Current state: 9 tests in `apps/api/tests/` cover settings role denial, create-reference rejection, recipient-scoped notification updates, inbox-count scoping, title-only updates, rejected updates leaving state unchanged, the socket handlers with a fake transport, and three `app.inject` status codes.
 
-- No tests around derived writes.
-- No tests around cross-workspace isolation.
-- No tests for reconnect, duplicate event, or stale state scenarios.
+Common failure modes still present:
+
+- No tests for the unguarded store reads, `clientMessageId` dedupe, malformed bodies through HTTP, or presence across two documents.
+- No tests for reconnect or multi-instance behavior.
 
 Good questions to ask:
 

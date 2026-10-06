@@ -2,135 +2,48 @@
 
 ## What This File Is For
 
-This file implements the in-memory domain store for the running app. It is the closest thing this repo currently has to a domain service layer.
-
-Plain-language responsibility:
-
-- hold server-side state
-- expose read models for routes
-- perform writes and derived updates
-- enforce a small amount of business behavior
-
-## Why This File Matters
-
-This is arguably the most important backend file to study because many meaningful behaviors live here instead of in the routes.
-
-Broader concepts it teaches:
-
-- centralizing mutation logic
-- separating transport validation from business behavior
-- handling derived state and side effects
+The in-memory domain store. Every HTTP route and socket handler in `apps/api` calls a method on it, and it is where authorization, reference validation, derived writes and read projections all live.
 
 ## Key Exports / Main Units
 
-- `MemoryStore`
-  Class that owns mutable in-memory state and exposes read/write methods.
-- `store`
-  Singleton instance used by routes and realtime handlers.
-- `deriveInboxSummary`
-  Small helper that calculates unread/archive counts for a member.
-- `stamp`
-  Helper for generating audit-style timestamps and creator fields.
+- `MemoryStore` (line 47) — class holding a mutable `SeedState` passed to its constructor (`:50-52`), defaulting to a fresh `createSeedState()`.
+- `store` (`:549`) — the singleton used by routes and `attachSocketServer`.
+- `createMemoryStore(seed?)` (`:551`) — factory used by tests to get an isolated store whose seed they can still reach and mutate.
+- Module-private helpers: `deriveInboxSummary` (`:26-39`) computes unread / archived / direct-message counts for **one member in one workspace**, using the same filter as the inbox list; `stamp` (`:41-45`) fills `createdAt`/`updatedAt`/`createdBy`.
 
 ## How It Works
 
-The class starts with `createSeedState()` and mutates that state in memory over time.
+**Identity.** There is no session. `state.currentUserId` (seeded as `user_maya`) is "the caller". Two private checks turn it into a workspace member:
 
-Read behavior examples:
+- `requireMember(workspaceId, roles?)` (`:54-61`) throws `StoreError("Workspace access denied", 403)` for a non-member and `StoreError("Workspace permission denied", 403)` if a role list is given and the member's role is not in it.
+- `getCurrentMemberId(workspaceId)` (`:88-96`) does the same lookup and returns the member ID, throwing `StoreError(..., 403)` for a non-member.
 
-- `getWorkspaceBootstrap(...)`
-  Aggregates many module slices into one frontend-friendly response.
-- `getTrackerSnapshot(...)`
-  Builds the tracker read model.
-- `listNotifications(...)`
-  Filters notifications by current member and optional query filters.
+`StoreError` (`store-error.ts`) carries `statusCode`, which Fastify uses as the HTTP status. A plain `Error` becomes a 500.
 
-Write behavior examples:
+**Reads.** `getWorkspaceBootstrap` (`:143-178`) checks membership, then assembles every module's data for the workspace into one projection; inbox notifications and preferences are additionally filtered to the current member. `getTrackerSnapshot` (`:414-423`) composes `listProjects` and `listIssues`. `listNotifications` (`:279-293`) filters by member plus optional state/category.
 
-- `createWorkspace(...)`
-  Creates both a workspace and an owner membership.
-- `createMessage(...)`
-  Supports idempotency via `clientMessageId`, mutates unread counts, and appends an activity event.
-- `createIssue(...)` and `updateIssue(...)`
-  Delegate to `ensureActionItemForIssue(...)` to maintain a planner-side invariant.
+**Writes.**
 
-The most important branch is `ensureActionItemForIssue(...)`. It encodes a cross-module rule:
-
-- only assigned issues in a `todo` status category trigger action-item creation
-- repeated events should update existing derived state instead of duplicating it
-
-## How It Connects To Other Files
-
-Inbound relationships:
-
-- Route files call store methods after validating request input.
-- `apps/api/src/realtime/socket-server.ts` calls store methods for socket-originated events.
-
-Outbound relationships:
-
-- Depends on `apps/api/src/data/seed.ts` for initial state.
-- Depends on shared types from `packages/domain/src/types.ts`.
-
-Important contracts:
-
-- `getWorkspaceBootstrap(...)` must remain aligned with frontend expectations.
-- `getCurrentMemberId(...)` is part of the current workspace access story.
-- Store methods assume the singleton instance is the source of truth for the running process.
-
-## Important Design Choices
-
-- Singleton in-memory store
-  Very simple for a demo, but not durable or horizontally scalable.
-- Routes are thin, store is thicker
-  Good for centralizing logic, but can make this file become too large over time.
-- Aggregate read methods like `getWorkspaceBootstrap(...)`
-  Helpful for frontend simplicity, but they create broad coupling.
-- Derived write logic in the same class
-  Easy to follow in one place, but requires discipline to keep invariants consistent.
+- `createWorkspace` (`:105-131`) creates the workspace and an owner membership for the current user.
+- `createMessage` (`:211-257`) returns an existing message if `clientMessageId` matches in the same channel; otherwise checks membership and that the channel is in the workspace, appends the message, increments the channel's `unreadCount`, and prepends an `Activity`.
+- `createIssue` (`:330-366`) validates project, issue type (in project), status (of type), assignee and labels **before** any write, then numbers the issue per project, prepends it, and calls `ensureActionItemForIssue`.
+- `updateIssue` (`:368-383`) checks membership, the issue, assignee and status-of-this-issue's-type, then `Object.assign`s only supplied fields.
+- `ensureActionItemForIssue` (`:385-412`) creates a planner item for the assignee when the issue's status category is `todo`, or touches `updatedAt` on the existing one (matched by owner + source issue), so repeated updates do not duplicate it.
 
 ## Things A Junior Dev Should Notice
 
-- Many methods rely on `getCurrentMemberId(...)`, which means caller identity is implied rather than explicitly passed through every boundary.
-- Some methods only validate existence, not deeper semantics.
-- Example: a route may validate that `statusId` is a string, but the store is where semantic checks would need to live.
-- This class mutates arrays directly. That is fine here, but it means order and duplication bugs are easy to introduce.
-- `createMessage(...)` updates both chat state and activity state, so it is a multi-subsystem write.
+- Guards are per method, not per store. `listDocuments`, `listDocumentRevisions`, `listActionItems`, `listContacts`, `listActivities`, `listRelations` and `updateActionItem` have **no** membership check (`:425`, `:455`, `:459`, `:500`, `:540`, `:544`, `:485`). When adding a method, copy the guard from a guarded neighbour.
+- In `createMessage` the `clientMessageId` lookup (`:216-227`) runs before the membership check (`:229`).
+- Only `updateWorkspaceSettings` (`:137`) and `createProject` (`:314`) check roles.
+- Methods return live objects from the state arrays. A caller that mutates a returned issue mutates the store.
+- `addReaction`, `updateActionItem` and `getWorkspace` throw plain `Error` for missing records (`:262`, `:494`, `:83`), which surfaces as 500 instead of 404.
 
-## Code Review Lens
+## Review Notes
 
-- Does a write update all related state?
-- Is idempotency preserved for retried or repeated requests?
-- Can the caller accidentally touch data from another workspace?
-- Are helper methods staying focused, or is the store turning into a grab bag?
-- Are broad aggregate responses still understandable and testable?
+- Every new tenant-scoped method: guard first, validate every referenced ID against the same `workspaceId`, mutate last.
+- Every new "return cached result" shortcut must sit behind the same guard as the real work.
+- Tests: `apps/api/tests/security.test.ts` and `boundaries.test.ts`; the five in `security.test.ts` run with no install (see `astraupskill/README.md`).
 
-## Common Change Scenarios
+## Exercise
 
-- Adding a new field to a bootstrap response
-  Also inspect the shared types and the frontend pages consuming that field.
-- Changing issue-assignment behavior
-  Also inspect tracker routes, planner UI, and seeded examples that assume the current invariant.
-- Adding a new write path for messages
-  Also inspect socket handlers and any unread/activity side effects.
-- Replacing memory storage with database-backed repositories
-  Also inspect route contracts, tests, and any code relying on mutation order.
-
-## Suggested Exercises
-
-- Trace how `createIssue(...)` can lead to planner changes.
-- Trace how `createMessage(...)` affects both chat and activity data.
-- Identify one method that is purely a read model builder and one that is a true business mutation.
-- Propose a test for preventing duplicate action items on repeated assignment events.
-
-## Observed Facts vs Inference
-
-Observed from code:
-
-- This file owns workspace bootstrap assembly, message creation, issue creation/update, and action-item derivation.
-- It is stateful and mutable.
-- Routes and socket handlers both depend on it.
-
-Inference / likely intent:
-
-- The author wants one central place for product behavior until a more formal service/repository split becomes necessary.
-- This file is a likely future refactor boundary once real persistence and tests are introduced.
+As a non-member (`seed.currentUserId = "user_outsider"`), call every public `list*` method and sort them into "throws 403" and "returns data". Compare your list with the guard matrix in `astraupskill/01-CODEBASE-MAP.md`.

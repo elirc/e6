@@ -45,7 +45,8 @@ Inference / likely intent:
 
 - `apps/api/src/data/store.ts`
 - `apps/api/src/data/seed.ts`
-- The store is the real center of behavior today.
+- `apps/api/src/data/store-error.ts`
+- The store is the real center of behavior today, including authorization: `requireMember` (`store.ts:54-61`) and `getCurrentMemberId` (`:88-96`) throw a `StoreError` with `statusCode` 403, which Fastify returns as-is.
 - Routes are intentionally thin; the store owns most mutation logic and derived state behavior.
 
 ### API Entry Points
@@ -56,8 +57,8 @@ Inference / likely intent:
 
 ### Realtime Boundary
 
-- `apps/api/src/realtime/socket-server.ts`
-- Handles workspace room joins, message fanout, and document presence.
+- `apps/api/src/realtime/socket-server.ts`, `presence-registry.ts`, `presence-types.ts`
+- Handles workspace room joins, message fanout, and document presence. Presence is tracked per socket in `PresenceRegistry`.
 - This is separate from HTTP routes, which is an important mental model for juniors.
 
 ### Frontend Data Boundary
@@ -71,6 +72,11 @@ Inference / likely intent:
 - `apps/web/src/components/workspace-shell.tsx`
 - `apps/web/src/app/workspace/[workspaceId]/page.tsx`
 - The web app is structured around page-level server components that fetch data and render a shared shell.
+
+### Tests
+
+- `apps/api/tests/security.test.ts` (5 tests) and `apps/api/tests/boundaries.test.ts` (4 tests), run by `npm test` with Node's test runner through `tsx`.
+- The five in `security.test.ts` load only the store, seed and presence registry and can run with no `npm install`; the command is in `astraupskill/README.md`.
 
 ### Background Work
 
@@ -181,13 +187,14 @@ What this teaches:
 - Do not assume the Prisma schema and runtime store are fully aligned; they represent two layers with different maturity levels.
 - When changing shared types, check both API and frontend code. Type changes ripple quickly.
 - When changing store mutations, look for hidden derived behaviors like action item creation or unread count updates.
-- Realtime membership checks are shallow right now. Be careful not to accidentally widen access when touching socket code.
+- Socket membership is checked once, at `workspace:join`, by building a full bootstrap (`socket-server.ts:29`). Presence derives the member from the server, never the payload.
+- There is no authentication: the acting user is the seed's `currentUserId` (`seed.ts:745`), and the auth routes return that user for any credentials.
 - Bootstrap payload changes are risky because many screens depend on the same response shape.
 
 ## Big Picture Risks / Complexity Hotspots
 
 - The bootstrap endpoint can become too large or too coupled if every new screen depends on it.
 - The in-memory store mixes state storage and business rules. That is fine for a demo, but it can become hard to test or scale if allowed to grow unchecked.
-- Realtime presence cleanup is a subtle area. Disconnect handling is easy to get wrong.
-- Permissions are modeled in types and schema, but runtime enforcement is still light. That gap matters.
+- Realtime presence cleanup is a subtle area. Disconnect now removes exactly the departing socket's entries, but a socket that switches documents stays listed on the old one.
+- Membership is enforced method by method in the store, and not everywhere: `listDocuments`, `listDocumentRevisions`, `listActionItems`, `listContacts`, `listActivities`, `listRelations` and `updateActionItem` skip it. Roles are checked only for settings and project creation. See the guard matrix in `astraupskill/01-CODEBASE-MAP.md`.
 - The relational schema uses flexible `Json` fields for generic references. That increases extensibility, but it also means some integrity rules are pushed out of the database and into application code.

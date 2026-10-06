@@ -75,9 +75,10 @@ Important contracts:
 
 ## Things A Junior Dev Should Notice
 
-- Zod validates shapes, not deeper semantics.
-- A `statusId` being a string does not prove it belongs to the correct workspace or issue type.
-- The route does not visibly enforce permissions.
+- Zod validates shapes, not deeper semantics. The semantic checks live in the store: `createIssue` resolves project, issue type, status-of-type, assignee and labels against the workspace before writing (`apps/api/src/data/store.ts:335-343`), and `updateIssue` checks the status belongs to the issue's own type (`:379`).
+- The route itself enforces nothing; membership comes from the store. Only `createProject` checks a role (owner/maintainer, `store.ts:314`). Any member, including a guest, may create or edit issues.
+- `.parse(request.body)` throws a `ZodError` with no `statusCode`, and the app has no error handler, so a malformed body returns 500 rather than 400.
+- The PATCH schema (lines 46-51) makes every field optional with no null, so an issue cannot be unassigned through the API.
 - If tracker logic becomes more complex, the store may need a more explicit service split.
 
 ## Code Review Lens
@@ -102,14 +103,3 @@ Important contracts:
 - Identify one semantic validation that this route does not perform today.
 - Explain why `getTrackerSnapshot(...)` is more useful to the UI than a plain issue list.
 - Propose a regression test for duplicate action-item creation.
-
-## Observed Facts vs Inference
-
-Observed from code:
-
-- This file validates tracker request bodies with Zod and delegates to store methods.
-- Issue create/update flows route through store logic that can create action items.
-
-Inference / likely intent:
-
-- The author expects tracker to be one of the main orchestration points for work across modules.
